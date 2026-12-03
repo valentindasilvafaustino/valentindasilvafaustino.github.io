@@ -10,6 +10,19 @@
 const SUPABASE_PROJECT_URL = 'https://prnrtffmodhydrxxqwzt.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_tufnjKA7ky5zLDhAzDyxRg_jrvlZQGM';
 
+const DEFAULT_PERMISSIONS = {
+  notes: true,
+  tasks: true,
+  pomodoro: true,
+  links: true,
+  tips: true,
+  share: true,
+  themes: true,
+  profile_edit: true
+};
+
+const FEATURE_KEYS = Object.keys(DEFAULT_PERMISSIONS);
+
 // Shonen Quotes Collection
 const SHONEN_QUOTES = [
   { text: "Os limites só existem se você os deixar existir. Supere a si mesmo todos os dias!", author: "Son Goku (Dragon Ball)" },
@@ -341,18 +354,26 @@ class ShonenApp {
     this.supabase = null;
     this.currentUser = null;
     this.userProfile = {
+      username: '',
+      email: '',
       name: 'Guerreiro Z',
       avatar: 'goku',
+      role: 'user',
+      permissions: { ...DEFAULT_PERMISSIONS },
       xp: 350,
       streak: 1,
       theme: 'multiverse'
     };
 
-    // Data in Memory (Synced with Supabase)
+    // Data in Memory (Synced with Database)
     this.notes = [];
     this.tasks = [];
     this.links = [];
     this.trainingsCount = 0;
+
+    // Admin Users Management Cache
+    this.adminUsers = [];
+    this.selectedAdminUserId = null;
 
     // Auth screen state
     this.authMode = 'login'; // 'login' or 'register'
@@ -449,6 +470,14 @@ class ShonenApp {
   showAuthScreen() {
     document.getElementById('authScreen').style.display = 'flex';
     document.getElementById('mainDashboard').style.display = 'none';
+    this.userProfile.role = 'user';
+    this.userProfile.permissions = { ...DEFAULT_PERMISSIONS };
+    this.adminUsers = [];
+    const adminBtn = document.getElementById('openUsersAdminBtn');
+    const roleTag = document.getElementById('userRoleTag');
+    if (adminBtn) adminBtn.style.display = 'none';
+    if (roleTag) roleTag.style.display = 'none';
+    this.closeModal('usersAdminModal');
   }
 
   showDashboard() {
@@ -502,17 +531,30 @@ class ShonenApp {
       return;
     }
 
-    const email = document.getElementById('authEmailInput').value.trim();
+    const rawIdentifier = document.getElementById('authEmailInput').value.trim();
     const password = document.getElementById('authPasswordInput').value;
     const submitBtn = document.getElementById('authSubmitBtn');
+
+    if (!rawIdentifier) {
+      this.showAuthAlert('Informe seu usuário ou e-mail.', 'error');
+      return;
+    }
 
     submitBtn.disabled = true;
     submitBtn.style.opacity = '0.6';
 
     try {
       if (this.authMode === 'login') {
-        const { data, error } = await this.supabase.auth.signInWithPassword({
-          email,
+        let loginEmail = rawIdentifier.toLowerCase();
+        if (!loginEmail.includes('@')) {
+          const { data: resolvedEmail } = await this.supabase.rpc('resolve_login_email', {
+            p_identifier: loginEmail
+          });
+          loginEmail = resolvedEmail || `${loginEmail.replace(/[^a-z0-9._-]/g, '')}@tintingamez.app`;
+        }
+
+        const { error } = await this.supabase.auth.signInWithPassword({
+          email: loginEmail,
           password
         });
         if (error) throw error;
@@ -524,11 +566,23 @@ class ShonenApp {
         const name = document.getElementById('authNameInput').value.trim() || 'Guerreiro Z';
         const avatar = document.querySelector('input[name="authAvatarRadio"]:checked')?.value || 'goku';
 
-        const { data, error } = await this.supabase.auth.signUp({
-          email,
+        let signupEmail = rawIdentifier.toLowerCase();
+        let username = '';
+        if (signupEmail.includes('@')) {
+          username = signupEmail.split('@')[0];
+        } else {
+          username = signupEmail.replace(/[^a-z0-9._-]/g, '');
+          if (!username) {
+            throw new Error('Utilizador inválido. Use letras, números, ponto ou traço.');
+          }
+          signupEmail = `${username}@tintingamez.app`;
+        }
+
+        const { error } = await this.supabase.auth.signUp({
+          email: signupEmail,
           password,
           options: {
-            data: { name, avatar }
+            data: { name, username, avatar }
           }
         });
         if (error) throw error;
@@ -539,8 +593,8 @@ class ShonenApp {
     } catch (err) {
       console.error(err);
       let msg = err.message;
-      if (msg.includes('Invalid login credentials')) msg = 'E-mail ou senha incorretos.';
-      if (msg.includes('User already registered')) msg = 'Este e-mail já está cadastrado. Tente entrar.';
+      if (msg.includes('Invalid login credentials')) msg = 'Usuário/E-mail ou senha incorretos.';
+      if (msg.includes('User already registered')) msg = 'Este usuário/e-mail já está cadastrado. Tente entrar.';
       if (msg.includes('Password should be at least 6 characters')) msg = 'A senha deve possuir pelo menos 6 caracteres.';
       this.showAuthAlert(msg, 'error');
     } finally {
@@ -572,24 +626,43 @@ class ShonenApp {
         .maybeSingle();
 
       if (profile) {
-        this.userProfile = profile;
+        this.userProfile = {
+          ...profile,
+          role: profile.role || 'user',
+          permissions: { ...DEFAULT_PERMISSIONS, ...(profile.permissions || {}) }
+        };
       } else {
         // Create initial profile if trigger did not execute
         const meta = this.currentUser.user_metadata || {};
+        const fallbackUsername = meta.username || (this.currentUser.email || '').split('@')[0];
         const newProf = {
           id: uid,
+          username: fallbackUsername,
+          email: this.currentUser.email,
           name: meta.name || 'Guerreiro Z',
           avatar: meta.avatar || 'goku',
+          role: 'user',
+          permissions: { ...DEFAULT_PERMISSIONS },
           xp: 350,
           streak: 1,
           theme: 'multiverse'
         };
         await this.supabase.from('profiles').insert(newProf);
-        this.userProfile = newProf;
+        const { data: createdProf } = await this.supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', uid)
+          .maybeSingle();
+        this.userProfile = createdProf ? {
+          ...createdProf,
+          role: createdProf.role || 'user',
+          permissions: { ...DEFAULT_PERMISSIONS, ...(createdProf.permissions || {}) }
+        } : newProf;
       }
 
       this.applyTheme(this.userProfile.theme || 'multiverse', false);
       this.updateUserStatsDisplay();
+      this.applyPermissions();
 
       // 2. Notes
       const { data: notes } = await this.supabase
@@ -638,8 +711,338 @@ class ShonenApp {
     }
   }
 
+  // ================= ROLE & PERMISSIONS CONTROL =================
+  isAdmin() {
+    return this.userProfile?.role === 'admin';
+  }
+
+  hasPermission(featureKey) {
+    if (!this.userProfile?.permissions) return true;
+    return this.userProfile.permissions[featureKey] !== false;
+  }
+
+  applyPermissions() {
+    const adminBtn = document.getElementById('openUsersAdminBtn');
+    const roleTag = document.getElementById('userRoleTag');
+    const isAdm = this.isAdmin();
+
+    // Somente administradores veem e acessam a Gestão de Utilizadores
+    if (adminBtn) adminBtn.style.display = isAdm ? 'inline-flex' : 'none';
+    if (roleTag) roleTag.style.display = isAdm ? 'inline-block' : 'none';
+
+    if (!isAdm) {
+      this.closeModal('usersAdminModal');
+    }
+
+    // Controle granular por funcionalidades/páginas
+    document.querySelectorAll('[data-feature]').forEach(el => {
+      const feature = el.dataset.feature;
+      el.style.display = this.hasPermission(feature) ? '' : 'none';
+    });
+
+    // Controle do perfil editável
+    const userBadge = document.getElementById('userBadge');
+    if (userBadge) {
+      const canEdit = this.hasPermission('profile_edit');
+      userBadge.style.cursor = canEdit ? 'pointer' : 'default';
+      userBadge.title = canEdit ? 'Clique para editar seu Perfil' : 'Edição de perfil restrita pelo administrador';
+    }
+
+    // Ajuste dinâmico de colunas do dashboard
+    const showPomodoro = this.hasPermission('pomodoro');
+    const showLinks = this.hasPermission('links');
+    const showNotes = this.hasPermission('notes');
+    const showTasks = this.hasPermission('tasks');
+    const showTips = this.hasPermission('tips');
+
+    const hasLeft = showPomodoro || showLinks;
+    const hasCenter = showNotes;
+    const hasRight = showTasks || showTips;
+
+    const colLeft = document.getElementById('colLeft');
+    const colCenter = document.getElementById('colCenter');
+    const colRight = document.getElementById('colRight');
+    const grid = document.getElementById('mainDashboardGrid');
+    const noFeaturesNotice = document.getElementById('noFeaturesNotice');
+
+    if (colLeft) colLeft.style.display = hasLeft ? 'flex' : 'none';
+    if (colCenter) colCenter.style.display = hasCenter ? 'flex' : 'none';
+    if (colRight) colRight.style.display = hasRight ? 'flex' : 'none';
+
+    const visibleCols = [hasLeft, hasCenter, hasRight].filter(Boolean).length;
+    if (grid) {
+      grid.classList.remove('cols-no-left', 'cols-no-right', 'cols-no-center', 'cols-only-one');
+      if (visibleCols === 2) {
+        if (!hasLeft) grid.classList.add('cols-no-left');
+        else if (!hasRight) grid.classList.add('cols-no-right');
+        else if (!hasCenter) grid.classList.add('cols-no-center');
+      } else if (visibleCols === 1) {
+        grid.classList.add('cols-only-one');
+      }
+    }
+
+    if (noFeaturesNotice) {
+      noFeaturesNotice.style.display = visibleCols === 0 ? 'block' : 'none';
+    }
+  }
+
+  // ================= ADMIN CRUD: GESTÃO DE UTILIZADORES =================
+  async openUsersAdminModal() {
+    if (!this.isAdmin()) {
+      this.showToast('Acesso negado: apenas administradores podem gerir utilizadores.');
+      return;
+    }
+    this.resetAdminUserForm();
+    this.openModal('usersAdminModal');
+    await this.loadAdminUsers();
+  }
+
+  async loadAdminUsers() {
+    if (!this.supabase || !this.isAdmin()) return;
+    const container = document.getElementById('adminUsersListContainer');
+    if (container) {
+      container.innerHTML = `<div style="text-align:center; padding: 24px; color: var(--text-muted);"><i class="fa-solid fa-spinner fa-spin"></i> Carregando utilizadores...</div>`;
+    }
+
+    try {
+      const { data, error } = await this.supabase.rpc('admin_list_users');
+      if (error) throw error;
+
+      this.adminUsers = (data || []).map(u => ({
+        ...u,
+        permissions: { ...DEFAULT_PERMISSIONS, ...(u.permissions || {}) }
+      }));
+      this.renderAdminUsersList();
+    } catch (err) {
+      console.error('Error loading admin users:', err);
+      if (container) {
+        container.innerHTML = `<div style="text-align:center; padding: 20px; color: #fda4af; font-size: 0.85rem;">Erro ao carregar utilizadores: ${this.escapeHtml(err.message)}</div>`;
+      }
+    }
+  }
+
+  renderAdminUsersList() {
+    const container = document.getElementById('adminUsersListContainer');
+    if (!container) return;
+
+    const search = (document.getElementById('adminUserSearchInput')?.value || '').toLowerCase().trim();
+    const filtered = this.adminUsers.filter(u => {
+      return (u.name || '').toLowerCase().includes(search) ||
+             (u.username || '').toLowerCase().includes(search) ||
+             (u.email || '').toLowerCase().includes(search) ||
+             (u.role || '').toLowerCase().includes(search);
+    });
+
+    if (filtered.length === 0) {
+      container.innerHTML = `<div style="text-align:center; padding: 24px; color: var(--text-muted); font-size: 0.85rem;">Nenhum utilizador encontrado.</div>`;
+      return;
+    }
+
+    const avatarMap = {
+      goku: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=100&auto=format&fit=crop&q=80',
+      luffy: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=100&auto=format&fit=crop&q=80',
+      naruto: 'https://images.unsplash.com/photo-1618336753974-aae8e04506aa?w=100&auto=format&fit=crop&q=80',
+      deku: 'https://images.unsplash.com/photo-1563089145-599997674d42?w=100&auto=format&fit=crop&q=80'
+    };
+
+    container.innerHTML = filtered.map(u => {
+      const enabledCount = FEATURE_KEYS.filter(k => u.permissions?.[k] !== false).length;
+      const isSelf = this.currentUser && u.id === this.currentUser.id;
+      const isSelected = this.selectedAdminUserId === u.id;
+      const loginDisplay = u.email && u.email.endsWith('@tintingamez.app')
+        ? `@${u.username}`
+        : `${u.username ? '@' + u.username + ' • ' : ''}${u.email || ''}`;
+
+      return `
+        <div class="admin-user-card ${isSelected ? 'selected' : ''}" onclick="app.selectAdminUserForEdit('${u.id}')">
+          <div class="admin-user-card-top">
+            <div class="admin-user-identity">
+              <img class="admin-user-avatar" src="${avatarMap[u.avatar] || avatarMap.goku}" alt="Avatar">
+              <div class="admin-user-meta">
+                <span class="admin-user-name">${this.escapeHtml(u.name || u.username)} ${isSelf ? '(Você)' : ''}</span>
+                <span class="admin-user-login">${this.escapeHtml(loginDisplay)}</span>
+              </div>
+            </div>
+            <span class="role-pill ${u.role === 'admin' ? 'role-admin' : 'role-user'}">
+              ${u.role === 'admin' ? '👑 ADM' : '👤 USER'}
+            </span>
+          </div>
+          <div class="admin-user-card-bottom">
+            <span class="perm-summary-pill">
+              <i class="fa-solid fa-check-double"></i> ${enabledCount}/${FEATURE_KEYS.length} funcionalidades
+            </span>
+            <div class="admin-card-actions" onclick="event.stopPropagation()">
+              <button type="button" class="btn btn-sm btn-secondary" onclick="app.selectAdminUserForEdit('${u.id}')" title="Editar utilizador e permissões">
+                <i class="fa-solid fa-pen"></i>
+              </button>
+              ${isSelf ? '' : `
+                <button type="button" class="btn btn-sm btn-secondary" style="color: #fda4af;" onclick="app.deleteAdminUser('${u.id}')" title="Excluir utilizador">
+                  <i class="fa-solid fa-trash-can"></i>
+                </button>
+              `}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  resetAdminUserForm() {
+    this.selectedAdminUserId = null;
+    document.getElementById('adminEditUserId').value = '';
+    document.getElementById('adminUserForm')?.reset();
+    document.getElementById('adminUserRoleSelect').value = 'user';
+    document.getElementById('adminUserAvatarSelect').value = 'goku';
+    document.getElementById('adminFormTitle').innerHTML = '<i class="fa-solid fa-user-plus"></i> Criar Novo Utilizador';
+    document.getElementById('adminFormModeBadge').textContent = 'Novo Registo';
+    document.getElementById('adminPasswordHint').textContent = 'Obrigatória para novo utilizador (mín. 6 caracteres).';
+
+    document.querySelectorAll('input[name="userPermCheckbox"]').forEach(cb => {
+      cb.checked = true;
+    });
+    this.renderAdminUsersList();
+  }
+
+  selectAdminUserForEdit(userId) {
+    const user = this.adminUsers.find(u => u.id === userId);
+    if (!user) return;
+
+    this.selectedAdminUserId = user.id;
+    document.getElementById('adminEditUserId').value = user.id;
+    document.getElementById('adminUserNameInput').value = user.name || '';
+    document.getElementById('adminUserLoginInput').value =
+      (user.email && user.email.endsWith('@tintingamez.app')) ? user.username : (user.email || user.username || '');
+    document.getElementById('adminUserPasswordInput').value = '';
+    document.getElementById('adminUserRoleSelect').value = user.role === 'admin' ? 'admin' : 'user';
+    document.getElementById('adminUserAvatarSelect').value = user.avatar || 'goku';
+
+    document.getElementById('adminFormTitle').innerHTML = `<i class="fa-solid fa-user-pen"></i> Editar: ${this.escapeHtml(user.name || user.username)}`;
+    document.getElementById('adminFormModeBadge').textContent = 'Edição';
+    document.getElementById('adminPasswordHint').textContent = 'Deixe em branco para manter a senha atual (ou digite nova senha).';
+
+    document.querySelectorAll('input[name="userPermCheckbox"]').forEach(cb => {
+      cb.checked = user.permissions?.[cb.value] !== false;
+    });
+
+    this.sound.playClick();
+    this.renderAdminUsersList();
+  }
+
+  async saveAdminUser(e) {
+    e.preventDefault();
+    if (!this.isAdmin() || !this.supabase) {
+      this.showToast('Acesso negado.');
+      return;
+    }
+
+    const editId = document.getElementById('adminEditUserId').value.trim();
+    const name = document.getElementById('adminUserNameInput').value.trim();
+    const login = document.getElementById('adminUserLoginInput').value.trim();
+    const password = document.getElementById('adminUserPasswordInput').value.trim();
+    const role = document.getElementById('adminUserRoleSelect').value;
+    const avatar = document.getElementById('adminUserAvatarSelect').value;
+
+    const permissions = {};
+    document.querySelectorAll('input[name="userPermCheckbox"]').forEach(cb => {
+      permissions[cb.value] = cb.checked;
+    });
+
+    if (!login || !name) {
+      alert('Preencha o nome e o utilizador/e-mail.');
+      return;
+    }
+
+    if (!editId && password.length < 6) {
+      alert('Para criar um novo utilizador, informe uma senha com pelo menos 6 caracteres.');
+      return;
+    }
+
+    if (editId && password && password.length < 6) {
+      alert('A nova senha deve ter pelo menos 6 caracteres.');
+      return;
+    }
+
+    const saveBtn = document.getElementById('adminSaveUserBtn');
+    saveBtn.disabled = true;
+
+    try {
+      if (editId) {
+        const { error } = await this.supabase.rpc('admin_update_user', {
+          p_target_user_id: editId,
+          p_username: login,
+          p_name: name,
+          p_role: role,
+          p_avatar: avatar,
+          p_permissions: permissions,
+          p_new_password: password || null
+        });
+        if (error) throw error;
+
+        this.sound.playSuccess();
+        this.showToast(`Utilizador "${name}" atualizado com sucesso!`);
+      } else {
+        const { error } = await this.supabase.rpc('admin_create_user', {
+          p_username: login,
+          p_password: password,
+          p_name: name,
+          p_role: role,
+          p_avatar: avatar,
+          p_permissions: permissions
+        });
+        if (error) throw error;
+
+        this.sound.playSuccess();
+        this.showToast(`Utilizador "${name}" criado com sucesso!`);
+        this.resetAdminUserForm();
+      }
+
+      await this.loadAdminUsers();
+
+      // Se editou a si mesmo, aplica permissões/perfil imediatamente
+      if (editId && this.currentUser && editId === this.currentUser.id) {
+        await this.loadAllUserData();
+      }
+    } catch (err) {
+      console.error('Admin save user error:', err);
+      alert(`Erro ao guardar utilizador: ${err.message}`);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  }
+
+  async deleteAdminUser(userId) {
+    if (!this.isAdmin() || !this.supabase) return;
+    const user = this.adminUsers.find(u => u.id === userId);
+    if (!user) return;
+
+    if (!confirm(`Tem certeza que deseja excluir o utilizador "${user.name || user.username}" e todos os seus dados?`)) {
+      return;
+    }
+
+    try {
+      const { error } = await this.supabase.rpc('admin_delete_user', {
+        p_target_user_id: userId
+      });
+      if (error) throw error;
+
+      this.sound.playClick();
+      this.showToast('Utilizador excluído com sucesso.');
+
+      if (this.selectedAdminUserId === userId) {
+        this.resetAdminUserForm();
+      }
+      await this.loadAdminUsers();
+    } catch (err) {
+      alert(`Erro ao excluir utilizador: ${err.message}`);
+    }
+  }
+
   // ================= THEME & WALLPAPER =================
   async applyTheme(themeName, syncDb = true) {
+    if (syncDb && !this.hasPermission('themes')) {
+      this.showToast('Troca de temas desativada para a sua conta.');
+      return;
+    }
     this.userProfile.theme = themeName;
     document.body.setAttribute('data-theme', themeName);
 
@@ -1403,6 +1806,7 @@ class ShonenApp {
     setupToggle('togglePasswordBtn', 'authPasswordInput');
     setupToggle('toggleProfilePassBtn', 'profileNewPasswordInput');
     setupToggle('toggleRecoveryPassBtn', 'recoveryPasswordInput');
+    setupToggle('toggleAdminUserPassBtn', 'adminUserPasswordInput');
 
     // Forgot / Reset Password Triggers
     document.getElementById('openForgotPassBtn')?.addEventListener('click', () => {
@@ -1458,23 +1862,60 @@ class ShonenApp {
     document.getElementById('logoutBtn')?.addEventListener('click', () => this.logout());
 
     // General Modal Open Buttons
-    document.getElementById('openShareModalBtn')?.addEventListener('click', () => this.openModal('shareModal'));
+    document.getElementById('openUsersAdminBtn')?.addEventListener('click', () => this.openUsersAdminModal());
+    document.getElementById('openShareModalBtn')?.addEventListener('click', () => {
+      if (!this.hasPermission('share')) {
+        this.showToast('Acesso restrito pelo administrador.');
+        return;
+      }
+      this.openModal('shareModal');
+    });
     document.getElementById('openNewNoteBtn')?.addEventListener('click', () => {
+      if (!this.hasPermission('notes')) {
+        this.showToast('Acesso ao Grimório restrito pelo administrador.');
+        return;
+      }
       document.getElementById('noteForm').reset();
       document.getElementById('editNoteId').value = '';
       document.getElementById('noteModalTitle').innerHTML = '<i class="fa-solid fa-feather-pointed"></i> Registrar Anotação de Estudo';
       this.openModal('noteModal');
     });
     document.getElementById('openAddLinkBtn')?.addEventListener('click', () => {
+      if (!this.hasPermission('links')) {
+        this.showToast('Acesso ao Cofre de Links restrito pelo administrador.');
+        return;
+      }
       document.getElementById('linkForm').reset();
       this.openModal('linkModal');
     });
     document.getElementById('openAddQuestBtn')?.addEventListener('click', () => {
+      if (!this.hasPermission('tasks')) {
+        this.showToast('Acesso às Missões restrito pelo administrador.');
+        return;
+      }
       document.getElementById('quickTaskInput').focus();
     });
     document.getElementById('userBadge')?.addEventListener('click', () => {
+      if (!this.hasPermission('profile_edit')) {
+        this.showToast('Edição de perfil restrita pelo administrador.');
+        return;
+      }
       document.getElementById('profileNameInput').value = this.userProfile.name;
+      const radio = document.querySelector(`input[name="avatarRadio"][value="${this.userProfile.avatar || 'goku'}"]`);
+      if (radio) radio.checked = true;
       this.openModal('profileModal');
+    });
+
+    // Admin Users Management Modal Controls
+    document.getElementById('adminUserSearchInput')?.addEventListener('input', () => this.renderAdminUsersList());
+    document.getElementById('adminNewUserBtn')?.addEventListener('click', () => this.resetAdminUserForm());
+    document.getElementById('adminCancelEditBtn')?.addEventListener('click', () => this.resetAdminUserForm());
+    document.getElementById('adminUserForm')?.addEventListener('submit', (e) => this.saveAdminUser(e));
+    document.getElementById('permSelectAllBtn')?.addEventListener('click', () => {
+      document.querySelectorAll('input[name="userPermCheckbox"]').forEach(cb => { cb.checked = true; });
+    });
+    document.getElementById('permSelectNoneBtn')?.addEventListener('click', () => {
+      document.querySelectorAll('input[name="userPermCheckbox"]').forEach(cb => { cb.checked = false; });
     });
 
     // Close buttons for modals
@@ -1557,6 +1998,11 @@ class ShonenApp {
     // Profile Form Submit (Nome, Avatar e Senha)
     document.getElementById('profileForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (!this.hasPermission('profile_edit')) {
+        this.showToast('Edição de perfil restrita pelo administrador.');
+        this.closeModal('profileModal');
+        return;
+      }
       const newName = document.getElementById('profileNameInput').value.trim();
       const selectedAvatar = document.querySelector('input[name="avatarRadio"]:checked')?.value || 'goku';
       const newPassword = document.getElementById('profileNewPasswordInput')?.value?.trim();

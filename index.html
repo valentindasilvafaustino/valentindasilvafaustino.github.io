@@ -108,10 +108,10 @@
           </div>
         </div>
 
-        <!-- Email Field -->
+        <!-- Email / Username Field -->
         <div class="form-group">
-          <label for="authEmailInput"><i class="fa-solid fa-envelope"></i> E-mail de Acesso</label>
-          <input type="email" id="authEmailInput" placeholder="exemplo@tintingamez.com" required autocomplete="email">
+          <label for="authEmailInput"><i class="fa-solid fa-user"></i> Usuário ou E-mail</label>
+          <input type="text" id="authEmailInput" placeholder="Ex: adm ou exemplo@tintingamez.com" required autocomplete="username">
         </div>
 
         <!-- Password Field -->
@@ -164,7 +164,7 @@
       </div>
 
       <!-- Theme Switcher Bar (Anime Universes) -->
-      <div class="theme-bar" id="themeBar">
+      <div class="theme-bar" id="themeBar" data-feature="themes">
         <button class="theme-btn active" data-theme-target="multiverse" title="Multiverso Anime">
           <span class="icon">🌌</span>
           <span class="label">Multiverso</span>
@@ -199,8 +199,14 @@
           <i class="fa-solid fa-volume-high"></i>
         </button>
 
+        <!-- Admin Only: Gestão de Utilizadores -->
+        <button class="btn btn-secondary glow-btn admin-only-btn" id="openUsersAdminBtn" style="display: none;" title="Gestão de Utilizadores e Permissões">
+          <i class="fa-solid fa-users-gear"></i>
+          <span>Utilizadores</span>
+        </button>
+
         <!-- Share / Backup Hub Button -->
-        <button class="btn btn-secondary glow-btn" id="openShareModalBtn" title="Partilhar com Amigos ou Fazer Backup">
+        <button class="btn btn-secondary glow-btn" id="openShareModalBtn" data-feature="share" title="Partilhar com Amigos ou Fazer Backup">
           <i class="fa-solid fa-share-nodes"></i>
           <span>Compartilhar</span>
         </button>
@@ -212,7 +218,7 @@
           </div>
           <div class="power-info">
             <span class="user-name" id="userNameLabel">Carregando...</span>
-            <span class="power-stat"><i class="fa-solid fa-fire"></i> Poder: <strong id="powerLevelDisplay">9.001+</strong></span>
+            <span class="power-stat"><i class="fa-solid fa-fire"></i> Poder: <strong id="powerLevelDisplay">9.001+</strong> <span id="userRoleTag" class="user-role-tag" style="display:none;">ADM</span></span>
           </div>
         </div>
 
@@ -247,13 +253,13 @@
     </section>
 
     <!-- Main Grid Workspace -->
-    <main class="main-dashboard-grid">
+    <main class="main-dashboard-grid" id="mainDashboardGrid">
 
       <!-- LEFT COLUMN: Pomodoro Sala do Tempo & Links Rápidos -->
-      <aside class="dashboard-col col-left">
+      <aside class="dashboard-col col-left" id="colLeft">
 
         <!-- Sala do Tempo / Pomodoro Timer -->
-        <div class="card glass-panel pomodoro-card">
+        <div class="card glass-panel pomodoro-card" data-feature="pomodoro">
           <div class="card-header">
             <h3><i class="fa-solid fa-stopwatch-20"></i> Sala do Tempo</h3>
             <span class="card-pill" id="pomoModeBadge">Foco Intenso</span>
@@ -301,7 +307,7 @@
         </div>
 
         <!-- Links Rápidos / Cofre de Recursos -->
-        <div class="card glass-panel links-vault-card">
+        <div class="card glass-panel links-vault-card" data-feature="links">
           <div class="card-header">
             <h3><i class="fa-solid fa-bookmark"></i> Cofre de Links</h3>
             <button class="btn btn-sm btn-secondary" id="openAddLinkBtn">
@@ -317,8 +323,8 @@
       </aside>
 
       <!-- CENTER / MAIN COLUMN: Caderno de Notas & Resumos -->
-      <section class="dashboard-col col-center">
-        <div class="card glass-panel notes-card">
+      <section class="dashboard-col col-center" id="colCenter">
+        <div class="card glass-panel notes-card" data-feature="notes">
           <div class="card-header">
             <div>
               <h3><i class="fa-solid fa-scroll"></i> Grimório de Estudos</h3>
@@ -354,8 +360,8 @@
       </section>
 
       <!-- RIGHT COLUMN: Missões de Treino (To-Do & Quests) -->
-      <aside class="dashboard-col col-right">
-        <div class="card glass-panel quests-card">
+      <aside class="dashboard-col col-right" id="colRight">
+        <div class="card glass-panel quests-card" data-feature="tasks">
           <div class="card-header">
             <div>
               <h3><i class="fa-solid fa-khanda"></i> Missões de Treino</h3>
@@ -394,7 +400,7 @@
         </div>
 
         <!-- Quick Flashcard / Tip of the Day -->
-        <div class="card glass-panel flashcard-card">
+        <div class="card glass-panel flashcard-card" data-feature="tips">
           <div class="card-header">
             <h3><i class="fa-solid fa-brain"></i> Dica de Alta Performance</h3>
             <button class="btn btn-icon btn-sm" id="nextTipBtn" title="Próxima Dica">
@@ -407,6 +413,15 @@
         </div>
 
       </aside>
+
+      <!-- Notice shown only if admin disabled all workspace cards -->
+      <div class="card glass-panel no-features-card" id="noFeaturesNotice" style="display: none; grid-column: 1 / -1; text-align: center; padding: 48px 24px;">
+        <i class="fa-solid fa-shield-halved" style="font-size: 2.5rem; color: var(--gold); margin-bottom: 10px;"></i>
+        <h3>Acesso Restrito pelo Administrador</h3>
+        <p style="color: var(--text-muted); max-width: 480px; margin: 0 auto;">
+          Nenhuma funcionalidade da página está habilitada para a sua conta neste momento. Solicite acesso ao administrador.
+        </p>
+      </div>
 
     </main>
 
@@ -680,6 +695,195 @@
           </button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Modal: Gestão de Utilizadores & Permissões (SOMENTE ADMIN) -->
+  <div class="modal-backdrop" id="usersAdminModal">
+    <div class="modal-window glass-panel modal-xl">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-users-gear"></i> Gestão de Utilizadores & Permissões</h3>
+        <button class="modal-close-btn" data-close-modal="usersAdminModal">&times;</button>
+      </div>
+
+      <div class="admin-crud-layout">
+        <!-- Coluna Esquerda: Lista de Utilizadores -->
+        <div class="admin-users-list-pane">
+          <div class="admin-list-toolbar">
+            <div class="search-input-wrap">
+              <i class="fa-solid fa-magnifying-glass"></i>
+              <input type="text" id="adminUserSearchInput" placeholder="Buscar utilizador por nome, login ou cargo...">
+            </div>
+            <button type="button" class="btn btn-primary btn-sm glow-btn" id="adminNewUserBtn">
+              <i class="fa-solid fa-user-plus"></i> Novo
+            </button>
+          </div>
+
+          <div class="admin-users-list" id="adminUsersListContainer">
+            <!-- Rendered dynamically -->
+          </div>
+        </div>
+
+        <!-- Coluna Direita: Formulário Criar / Editar Utilizador & Permissões -->
+        <form id="adminUserForm" class="admin-user-form-pane">
+          <input type="hidden" id="adminEditUserId" value="">
+
+          <div class="admin-form-heading">
+            <h4 id="adminFormTitle"><i class="fa-solid fa-user-plus"></i> Criar Novo Utilizador</h4>
+            <span class="card-pill" id="adminFormModeBadge">Novo Registo</span>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group half">
+              <label for="adminUserNameInput">Nome Completo / Apelido</label>
+              <input type="text" id="adminUserNameInput" required placeholder="Ex: Naruto Uzumaki">
+            </div>
+            <div class="form-group half">
+              <label for="adminUserLoginInput">Utilizador (Login ou E-mail)</label>
+              <input type="text" id="adminUserLoginInput" required placeholder="Ex: naruto ou email@dominio.com">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group half">
+              <label for="adminUserPasswordInput">Senha de Acesso</label>
+              <div class="password-input-wrap">
+                <input type="password" id="adminUserPasswordInput" placeholder="Mínimo 6 caracteres" autocomplete="new-password">
+                <button type="button" class="toggle-password-btn" id="toggleAdminUserPassBtn" title="Exibir/Ocultar Senha">
+                  <i class="fa-solid fa-eye"></i>
+                </button>
+              </div>
+              <small id="adminPasswordHint" class="field-hint">Obrigatória para novo utilizador (mín. 6 caracteres).</small>
+            </div>
+            <div class="form-group half">
+              <label for="adminUserRoleSelect">Cargo / Tipo de Conta</label>
+              <select id="adminUserRoleSelect" class="styled-select">
+                <option value="user">👤 Utilizador Comum (Sem Gestão)</option>
+                <option value="admin">👑 Administrador (Acesso Total)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="adminUserAvatarSelect">Avatar</label>
+            <select id="adminUserAvatarSelect" class="styled-select">
+              <option value="goku">🟠 Goku</option>
+              <option value="luffy">🏴‍☠️ Luffy</option>
+              <option value="naruto">🍥 Naruto</option>
+              <option value="deku">🥦 Deku</option>
+            </select>
+          </div>
+
+          <!-- Checkboxes de Funcionalidades / Páginas -->
+          <div class="permissions-section">
+            <div class="permissions-header">
+              <label><i class="fa-solid fa-sliders"></i> Funcionalidades & Páginas Permitidas</label>
+              <div class="permissions-quick-actions">
+                <button type="button" class="link-btn-text" id="permSelectAllBtn">Marcar todas</button>
+                <span>•</span>
+                <button type="button" class="link-btn-text" id="permSelectNoneBtn">Desmarcar todas</button>
+              </div>
+            </div>
+
+            <div class="permissions-checkbox-grid" id="permissionsCheckboxGrid">
+              <label class="perm-checkbox-card">
+                <input type="checkbox" name="userPermCheckbox" value="notes" checked>
+                <span class="perm-box-content">
+                  <i class="fa-solid fa-scroll"></i>
+                  <span>
+                    <strong>Grimório de Estudos</strong>
+                    <small>Criar, editar e ver anotações</small>
+                  </span>
+                </span>
+              </label>
+
+              <label class="perm-checkbox-card">
+                <input type="checkbox" name="userPermCheckbox" value="tasks" checked>
+                <span class="perm-box-content">
+                  <i class="fa-solid fa-khanda"></i>
+                  <span>
+                    <strong>Missões de Treino</strong>
+                    <small>Gerir tarefas e ganhar XP</small>
+                  </span>
+                </span>
+              </label>
+
+              <label class="perm-checkbox-card">
+                <input type="checkbox" name="userPermCheckbox" value="pomodoro" checked>
+                <span class="perm-box-content">
+                  <i class="fa-solid fa-stopwatch-20"></i>
+                  <span>
+                    <strong>Sala do Tempo</strong>
+                    <small>Timer Pomodoro e áudio ambiente</small>
+                  </span>
+                </span>
+              </label>
+
+              <label class="perm-checkbox-card">
+                <input type="checkbox" name="userPermCheckbox" value="links" checked>
+                <span class="perm-box-content">
+                  <i class="fa-solid fa-bookmark"></i>
+                  <span>
+                    <strong>Cofre de Links</strong>
+                    <small>Guardar e acessar links rápidos</small>
+                  </span>
+                </span>
+              </label>
+
+              <label class="perm-checkbox-card">
+                <input type="checkbox" name="userPermCheckbox" value="tips" checked>
+                <span class="perm-box-content">
+                  <i class="fa-solid fa-brain"></i>
+                  <span>
+                    <strong>Dicas de Performance</strong>
+                    <small>Ver flashcards e técnicas de estudo</small>
+                  </span>
+                </span>
+              </label>
+
+              <label class="perm-checkbox-card">
+                <input type="checkbox" name="userPermCheckbox" value="share" checked>
+                <span class="perm-box-content">
+                  <i class="fa-solid fa-share-nodes"></i>
+                  <span>
+                    <strong>Compartilhar & Backup</strong>
+                    <small>Links mágicos e exportar JSON</small>
+                  </span>
+                </span>
+              </label>
+
+              <label class="perm-checkbox-card">
+                <input type="checkbox" name="userPermCheckbox" value="themes" checked>
+                <span class="perm-box-content">
+                  <i class="fa-solid fa-palette"></i>
+                  <span>
+                    <strong>Temas Anime</strong>
+                    <small>Alternar universos Goku, Luffy, etc.</small>
+                  </span>
+                </span>
+              </label>
+
+              <label class="perm-checkbox-card">
+                <input type="checkbox" name="userPermCheckbox" value="profile_edit" checked>
+                <span class="perm-box-content">
+                  <i class="fa-solid fa-user-pen"></i>
+                  <span>
+                    <strong>Editar Próprio Perfil</strong>
+                    <small>Alterar nome, avatar e própria senha</small>
+                  </span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" id="adminCancelEditBtn">Limpar / Novo</button>
+            <button type="submit" class="btn btn-primary glow-btn" id="adminSaveUserBtn">
+              <i class="fa-solid fa-floppy-disk"></i> Guardar Utilizador
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   </div>
 
